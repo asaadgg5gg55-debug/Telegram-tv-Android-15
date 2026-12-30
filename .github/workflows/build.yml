@@ -1,0 +1,55 @@
+name: Build APK
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unzip project
+        run: |
+          # يقبل أي اسم يبدأ بـ TelegramTV وينتهي بـ .zip (مثل TelegramTV.zip أو TelegramTV-IPTV.zip)
+          ZIP=$(ls -1 TelegramTV*.zip 2>/dev/null | head -n1)
+          if [ -z "$ZIP" ]; then echo "لا يوجد ملف TelegramTV*.zip في جذر المستودع"; ls -la; exit 1; fi
+          echo "Using $ZIP"
+          mkdir proj
+          unzip -q "$ZIP" -d proj
+          # إن كان المشروع داخل مجلد فرعي واحد ننقله إلى الجذر
+          if [ ! -f proj/settings.gradle.kts ] && [ "$(ls -1 proj | wc -l)" = "1" ]; then
+            INNER=$(ls -1d proj/*/ | head -n1); cp -a "$INNER". proj/; rm -rf "$INNER"
+          fi
+          ls -la proj
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Prepare Android SDK
+        run: |
+          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null || true
+          $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platforms;android-34" "build-tools;34.0.0"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.7
+
+      - name: Build debug APK
+        working-directory: proj
+        run: |
+          set -o pipefail
+          gradle assembleDebug --no-daemon --console=plain 2>&1 | tee ../build.log
+
+      - name: Show errors
+        if: failure()
+        run: |
+          grep -nE "^e: |error:|What went wrong|Could not|Unresolved" -A4 build.log | head -50
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-debug-apk
+          path: proj/app/build/outputs/apk/debug/*.apk
